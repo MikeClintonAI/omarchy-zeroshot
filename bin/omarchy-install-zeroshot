@@ -1,0 +1,178 @@
+#!/bin/bash
+
+# omarchy:summary=Install Zero Shot CLI (zs), optional Desktop AppImage, Hyprland rules, Wayland bindings & .desktop launcher
+# omarchy:args=[--desktop] [--cli-only] [--no-hypr] [--uninstall]
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+INSTALL_DESKTOP=0
+INSTALL_CLI=1
+INSTALL_HYPR=1
+DO_UNINSTALL=0
+
+HYPR_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
+HYPR_CONF="$HYPR_DIR/hyprland.conf"
+HYPR_ZEROSHOT="$HYPR_DIR/zeroshot.conf"
+APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+ICONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
+LOCAL_BIN="$HOME/.local/bin"
+
+info() {
+  printf '\033[36m[omarchy-zeroshot]\033[0m %s\n' "$1"
+}
+
+ok() {
+  printf '\033[32m[omarchy-zeroshot]\033[0m %s\n' "$1"
+}
+
+warn() {
+  printf '\033[33m[omarchy-zeroshot]\033[0m %s\n' "$1"
+}
+
+usage() {
+  cat <<'EOF'
+Usage: omarchy-install-zeroshot [options]
+
+Options:
+  --desktop     Install both Zero Shot Desktop AppImage AND zs CLI
+  --cli-only    Install standalone zs CLI only (default; no AppImage)
+  --no-hypr     Skip Hyprland window rules and keybindings installation
+  --uninstall   Remove Zero Shot Omarchy desktop entry, clipboard helper & Hyprland rules
+  -h, --help    Show this help
+EOF
+}
+
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --desktop)
+        INSTALL_DESKTOP=1
+        INSTALL_CLI=1
+        shift
+        ;;
+      --cli-only)
+        INSTALL_DESKTOP=0
+        INSTALL_CLI=1
+        shift
+        ;;
+      --no-hypr)
+        INSTALL_HYPR=0
+        shift
+        ;;
+      --uninstall)
+        DO_UNINSTALL=1
+        shift
+        ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      *)
+        echo "omarchy-install-zeroshot: unknown option '$1'" >&2
+        usage >&2
+        exit 1
+        ;;
+    esac
+  done
+}
+
+install_zeroshot_binaries() {
+  if [[ $INSTALL_DESKTOP -eq 1 ]]; then
+    info "Installing Zero Shot Desktop AppImage + zs CLI from https://zeroshot.now/install.sh..."
+    curl -fsSL https://zeroshot.now/install.sh | sh
+  elif [[ $INSTALL_CLI -eq 1 ]]; then
+    if command -v zs >/dev/null 2>&1; then
+      ok "zs CLI already installed at $(command -v zs)"
+    else
+      info "Installing standalone zs CLI (zero npm required)..."
+      curl -fsSL https://zeroshot.now/install.sh | ZEROSHOT_CLI_ONLY=1 sh
+    fi
+  fi
+}
+
+install_clipboard_helper() {
+  mkdir -p "$LOCAL_BIN"
+  install -m 0755 "$REPO_ROOT/scripts/omarchy-zeroshot-clipboard" "$LOCAL_BIN/omarchy-zeroshot-clipboard"
+  ok "Installed Wayland clipboard helper: $LOCAL_BIN/omarchy-zeroshot-clipboard"
+
+  if ! command -v wl-paste >/dev/null 2>&1 || ! command -v wl-copy >/dev/null 2>&1; then
+    warn "wl-clipboard not found — install on Arch/Omarchy with: sudo pacman -S wl-clipboard"
+  fi
+}
+
+install_desktop_entry() {
+  mkdir -p "$APPS_DIR" "$ICONS_DIR"
+  install -m 0644 "$REPO_ROOT/applications/ZeroShot.desktop" "$APPS_DIR/ZeroShot.desktop"
+  ok "Installed desktop entry: $APPS_DIR/ZeroShot.desktop"
+
+  if [[ ! -f $ICONS_DIR/zeroshot.png ]] && command -v curl >/dev/null 2>&1; then
+    curl -fsSL "https://zeroshot.now/logo-192.png" -o "$ICONS_DIR/zeroshot.png" 2>/dev/null || true
+  fi
+
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$APPS_DIR" 2>/dev/null || true
+  fi
+}
+
+install_hyprland_config() {
+  mkdir -p "$HYPR_DIR"
+  install -m 0644 "$REPO_ROOT/config/hypr/zeroshot.conf" "$HYPR_ZEROSHOT"
+  ok "Installed Hyprland rules & bindings: $HYPR_ZEROSHOT"
+
+  local source_line="source = ~/.config/hypr/zeroshot.conf"
+  if [[ -f $HYPR_CONF ]]; then
+    if grep -Fq "zeroshot.conf" "$HYPR_CONF"; then
+      ok "Hyprland config already sources zeroshot.conf"
+    else
+      printf '\n# Zero Shot It! (window rules + Alt+Shift+Z / Alt+T / Alt+U bindings)\n%s\n' "$source_line" >>"$HYPR_CONF"
+      ok "Added '$source_line' to $HYPR_CONF"
+    fi
+  else
+    warn "$HYPR_CONF not found (Lua-based Hyprland or custom layout); include $HYPR_ZEROSHOT manually if needed"
+  fi
+
+  if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null 2>&1; then
+    hyprctl reload >/dev/null 2>&1 && ok "Reloaded live Hyprland configuration" || warn "hyprctl reload returned non-zero"
+  fi
+}
+
+uninstall_all() {
+  rm -f "$LOCAL_BIN/omarchy-zeroshot-clipboard"
+  rm -f "$APPS_DIR/ZeroShot.desktop"
+  rm -f "$HYPR_ZEROSHOT"
+
+  if [[ -f $HYPR_CONF ]] && grep -Fq "zeroshot.conf" "$HYPR_CONF"; then
+    local tmp_conf
+    tmp_conf="$(mktemp)"
+    grep -Fv "zeroshot.conf" "$HYPR_CONF" >"$tmp_conf"
+    mv "$tmp_conf" "$HYPR_CONF"
+  fi
+
+  ok "Removed Omarchy Zero Shot launcher, Wayland helper, and Hyprland rules."
+}
+
+main() {
+  parse_args "$@"
+
+  if [[ $DO_UNINSTALL -eq 1 ]]; then
+    uninstall_all
+    exit 0
+  fi
+
+  install_zeroshot_binaries
+  install_clipboard_helper
+  install_desktop_entry
+
+  if [[ $INSTALL_HYPR -eq 1 ]]; then
+    install_hyprland_config
+  fi
+
+  ok "Zero Shot for Omarchy is ready!"
+  info "Shortcuts: Alt+Shift+Z (transform clipboard) · Alt+T (free AI-slop audit) · Alt+U (undo)"
+  info "Sign in for 50 free transforms: zs login  (or use --local with Ollama)"
+}
+
+main "$@"

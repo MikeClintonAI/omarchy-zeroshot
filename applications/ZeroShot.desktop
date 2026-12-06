@@ -1,0 +1,16 @@
+[Desktop Entry]
+Version=1.0
+Name=ZeroShot
+Comment=996 AI writing lenses with free draft audit and fidelity-verified rewrites
+Exec=omarchy-launch-webapp https://zeroshot.now/demo
+StartupWMClass=chrome-zeroshot.now__demo-Default
+Terminal=false
+Type=Application
+Icon=zeroshot
+Categories=Utility;Office;Development;
+StartupNotify=true
+Actions=desktop-app;
+
+[Desktop Action desktop-app]
+Name=Launch Zero Shot Desktop (AppImage)
+Exec=bash -lc 'exec "${HOME}/.local/bin/ZeroShot.AppImage" || exec "${HOME}/Applications/ZeroShot.AppImage" || omarchy-launch-webapp https://zeroshot.now/demo'
